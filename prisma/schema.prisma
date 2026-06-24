@@ -1,0 +1,229 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+  AGENT
+}
+
+enum RunMode {
+  CHAT
+  OVERVIEW
+  ASSESSMENT
+}
+
+enum RunStatus {
+  STARTED
+  SUCCEEDED
+  FAILED
+}
+
+enum ReviewStatus {
+  OPEN
+  IN_REVIEW
+  APPROVED
+  DECLINED
+  CLOSED
+}
+
+model Client {
+  id          String   @id @default(uuid())
+  name        String
+  industry    String   @default("Uncategorized")
+  contactName String?
+  email       String?
+  phone       String?
+  profileData Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  documents     Document[]
+  conversations Conversation[]
+  runs          OrchestrationRun[]
+  reports       CreditReport[]
+  reviews       ReviewTask[]
+  memories      ClientMemory[]
+
+  @@index([name])
+  @@index([industry])
+}
+
+model Document {
+  id             String   @id @default(uuid())
+  clientId       String
+  name           String
+  mimeType       String
+  size           Int      @default(0)
+  storageKey     String?
+  storageProvider String   @default("database")
+  version        Int      @default(1)
+  contentBase64  String?
+  extractedText  String?
+  extractedChars Int      @default(0)
+  checksum       String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  versions DocumentVersion[]
+  chunks   DocumentChunk[]
+
+  @@index([clientId])
+  @@index([name])
+  @@index([checksum])
+}
+
+model DocumentVersion {
+  id              String   @id @default(uuid())
+  documentId      String
+  version         Int
+  storageProvider String
+  storageKey      String
+  checksum        String?
+  size            Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, version])
+  @@index([checksum])
+}
+
+model DocumentChunk {
+  id           String   @id @default(uuid())
+  documentId   String
+  chunkIndex   Int
+  content      String
+  pageNumber   Int?
+  sheetName    String?
+  rowStart     Int?
+  rowEnd       Int?
+  sourceLabel  String
+  confidence   Float    @default(0.75)
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+  @@index([sourceLabel])
+}
+
+model Conversation {
+  id        String   @id @default(uuid())
+  clientId  String?
+  title     String   @default("RFM conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client   Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  messages Message[]
+
+  @@index([clientId])
+}
+
+model Message {
+  id             String      @id @default(uuid())
+  conversationId String
+  role           MessageRole
+  content        String
+  agent          String?
+  metadata       Json?
+  createdAt      DateTime    @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model ClientMemory {
+  id        String   @id @default(uuid())
+  clientId  String
+  kind      String
+  content   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, kind])
+  @@index([updatedAt])
+}
+
+model OrchestrationRun {
+  id             String    @id @default(uuid())
+  clientId        String?
+  conversationId  String?
+  mode            RunMode
+  status          RunStatus @default(STARTED)
+  selectedAgent   String?
+  model           String?
+  error           String?
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+
+  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  events AgentEvent[]
+  report CreditReport?
+
+  @@index([clientId, startedAt])
+  @@index([mode, status])
+}
+
+model AgentEvent {
+  id        String   @id @default(uuid())
+  runId     String
+  type      String
+  agent     String?
+  target    String?
+  model     String?
+  content   String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  run OrchestrationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, createdAt])
+  @@index([agent])
+}
+
+model CreditReport {
+  id        String   @id @default(uuid())
+  clientId  String?
+  runId     String?  @unique
+  report    Json
+  createdAt DateTime @default(now())
+
+  client Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  run    OrchestrationRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  reviews ReviewTask[]
+
+  @@index([clientId, createdAt])
+}
+
+model ReviewTask {
+  id        String       @id @default(uuid())
+  clientId  String?
+  reportId  String?
+  status    ReviewStatus @default(OPEN)
+  reason    String
+  notes     String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  client Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  report CreditReport? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([clientId])
+}

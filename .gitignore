@@ -1,0 +1,28 @@
+# Compiled output
+/dist
+/node_modules
+/build
+
+# Logs
+logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+
+# OS / IDE
+.DS_Store
+.idea
+.vscode
+*.tsbuildinfo
+
+# Test / coverage
+/coverage
+/.nyc_output
+
+# Prisma local
+prisma/*.db
