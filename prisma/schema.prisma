@@ -35,25 +35,43 @@ enum ReviewStatus {
 }
 
 model Client {
-  id          String   @id @default(uuid())
-  name        String
-  industry    String   @default("Uncategorized")
-  contactName String?
-  email       String?
-  phone       String?
-  profileData Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id            String    @id @default(uuid())
+  name          String
+  companySize   String?
+  industry      String    @default("Uncategorized")
+  taxId         String?
+  website       String?
+  contactName   String?
+  email         String?
+  phone         String?
+  address       String?
+  city          String?
+  state         String?
+  country       String?
+  zipCode       String?
+  foundedYear   Int?
+  employeeCount Int?
+  creditLimit   Float     @default(0.0)
+  approvedTerms String    @default("Net-30")
+  riskRating    String?
+  kycStatus     String    @default("PENDING")
+  amlPassed     Boolean   @default(false)
+  lastCheckedAt DateTime?
+  profileData   Json?
+  webhookUrl    String?
+  userId        String?
+  isArchived    Boolean   @default(false)
+  archivedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
+  user          User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   documents     Document[]
-  conversations Conversation[]
-  runs          OrchestrationRun[]
-  reports       CreditReport[]
-  reviews       ReviewTask[]
-  memories      ClientMemory[]
 
   @@index([name])
   @@index([industry])
+  @@index([userId])
+  @@index([userId, isArchived])
 }
 
 model Document {
@@ -119,15 +137,18 @@ model DocumentChunk {
 }
 
 model Conversation {
-  id        String   @id @default(uuid())
-  clientId  String?
-  title     String   @default("RFM conversation")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String    @id @default(uuid())
+  userId     String?
+  clientId   String?
+  title      String    @default("RFM conversation")
+  isArchived Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
-  client   Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  messages Message[]
+  user       User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages   Message[]
 
+  @@index([userId, isArchived])
   @@index([clientId])
 }
 
@@ -154,10 +175,28 @@ model ClientMemory {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
-
   @@index([clientId, kind])
   @@index([updatedAt])
+}
+
+// Agent-composed client emails. Drafts are stored here for human review before
+// sending — agents never send directly (regulated credit communications).
+model ClientEmail {
+  id          String   @id @default(uuid())
+  clientId    String
+  status      String   @default("DRAFT") // DRAFT | APPROVED | SENT | DISCARDED
+  purpose     String   // APPROVAL | DECLINE | DOCUMENT_REQUEST | INFO
+  subject     String
+  body        String
+  toEmail     String?
+  decisionId  String?  // links to CreditReport.report_metadata.decision_id
+  createdBy   String?  // agent name that drafted it
+  metadata    Json?    // e.g. { reasonCodes: [...] } for adverse-action notices
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([clientId, status])
+  @@index([createdAt])
 }
 
 model OrchestrationRun {
@@ -172,7 +211,6 @@ model OrchestrationRun {
   startedAt       DateTime  @default(now())
   completedAt     DateTime?
 
-  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
   events AgentEvent[]
   report CreditReport?
 
@@ -204,7 +242,6 @@ model CreditReport {
   report    Json
   createdAt DateTime @default(now())
 
-  client Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   run    OrchestrationRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
   reviews ReviewTask[]
 
@@ -221,9 +258,76 @@ model ReviewTask {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
-  client Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
   report CreditReport? @relation(fields: [reportId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([clientId])
 }
+
+// Superadmin: per-agent model configuration (overrides env vars as source of truth)
+model AgentConfig {
+  id        String   @id @default(uuid())
+  agentKey  String   @unique  // e.g. "DIRECTOR_MODEL"
+  agentName String            // e.g. "director"
+  model     String            // e.g. "deepseek-v4-flash-free"
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+
+  @@index([agentKey])
+}
+
+// Superadmin: token usage per completed run (populated by frontend after SSE stream ends)
+model TokenUsageLog {
+  id           String   @id @default(uuid())
+  userId       String?
+  clientId     String?
+  clientName   String?
+  runMode      String            // "assessment" | "overview" | "stopped"
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  cachedTokens Int      @default(0)
+  totalTokens  Int      @default(0)
+  costUsd      Float    @default(0)
+  modelSnapshot Json?            // snapshot of which models were active at run time
+  success      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  user         User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([clientId])
+  @@index([runMode])
+  @@index([userId])
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  name          String?
+  password      String         // Hashed password
+  role          String         @default("user") // "user" | "admin" etc.
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  clients       Client[]
+  conversations Conversation[]
+  agentMemories AgentMemory[]
+  tokenLogs     TokenUsageLog[]
+}
+
+model AgentMemory {
+  id        String   @id @default(uuid())
+  userId    String
+  agentName String   // "director" | "analytics" | "risk" | "reporting"
+  key       String   // e.g. "underwriter_preference"
+  content   String   // The text memory/fact
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, agentName, key])
+  @@index([userId, agentName])
+}
+

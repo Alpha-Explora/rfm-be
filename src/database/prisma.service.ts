@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
-  readonly enabled = Boolean(process.env.DATABASE_URL);
+  enabled = Boolean(process.env.DATABASE_URL);
 
   constructor() {
     super({
@@ -19,8 +19,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       this.logger.warn('DATABASE_URL is not set. Persistence is disabled; using in-memory/browser state only.');
       return;
     }
-    await this.$connect();
-    this.logger.log('Database persistence connected.');
+    try {
+      await this.$connect();
+      this.logger.log('Database persistence connected.');
+    } catch (err) {
+      this.logger.error(`Database connection failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.enabled = false;
+      this.logger.warn('Database persistence disabled for this session.');
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
